@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BioBlast — Teacher Enrollment</title><link rel="stylesheet" href="/teacher.css"><script src="/teacher.js" defer></script></head>
+<body>
+<header><a href="/" class="brand">Bio<span>Blast</span></a><span>Teacher enrollment</span><button id="logout" hidden>Sign out</button></header>
+<main>
+<section id="login" class="panel login">
+<h1>Teacher sign in</h1><p>Use your existing BioBlast teacher account to approve student registration.</p>
+<form id="loginForm"><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" minlength="12" required autocomplete="current-password"></label><button class="primary">Sign in</button></form>
+<p id="loginMessage" role="status"></p>
+<details><summary>Student: change your password</summary><form id="changeForm"><label>Full name<input name="name" required maxlength="100" autocomplete="username"></label><label>Current password<input name="password" type="password" required minlength="12" autocomplete="current-password"></label><label>New password<input name="newPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label><button>Change password</button></form><p id="changeMessage" role="status"></p><p class="muted">After changing your password, sign in again on each device.</p></details>
+</section>
+<section id="dashboard" hidden>
+<h1>Student enrollment</h1><p class="muted">Approve students individually after confirming their identity. Share each initial password privately.</p>
+<div class="columns">
+<section class="panel"><h2>Authorize a student</h2><form id="approveForm"><label>Full name<input name="name" maxlength="100" required placeholder="First and last name" autocomplete="off"></label><button class="primary">Generate initial password</button></form><p role="status" id="approveMessage"></p><div id="credential" hidden class="credential"><strong id="credentialName"></strong><p>Initial password (shown only once)</p><output id="initialPassword"></output><button id="copyPassword">Copy password</button><button id="clearPassword">Hide</button><p class="muted">Give this privately to the student. They use their full name and this password in the existing APK registration form.</p></div></section>
+<section class="panel"><h2>Pending approvals <span id="pendingCount"></span></h2><div id="pending"></div></section>
+</div>
+<section class="panel roster"><div class="section-head"><h2>Registered students <span id="studentCount"></span></h2><button id="refresh">Refresh</button></div><p id="status" role="status"></p><div id="students"></div></section>
+</section>
+</main>
+</body></html>

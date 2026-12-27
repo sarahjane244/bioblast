@@ -4,9 +4,13 @@ const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const {createApi}=require('./server');
 function fakeStore(){
-  const records=new Map();
+  const records=new Map(),pending=new Map();
   return {
     health:async()=>{},
+    approve:async(k,name,hash)=>{if(pending.has(k)||[...records.values()].some(x=>x.key===k))return false;pending.set(k,{name,hash});return true;},
+    pending:async()=>[...pending.values()].map(x=>({name:x.name})),
+    revoke:async(k)=>pending.delete(k),
+    registerApproved:async(id,k,r,verify)=>{if(records.has(id)||[...records.values()].some(x=>x.key===k))return 'exists';const x=pending.get(k);if(!x||!await verify(x.hash))return 'denied';r.name=x.name;records.set(id,{key:k,r});pending.delete(k);return 'ok';},
     register:async(id,k,r)=>{if(records.has(id)||[...records.values()].some(x=>x.key===k))return false;records.set(id,{key:k,r});return true;},
     mutateByName:async(k,fn)=>{const x=[...records].find(([,v])=>v.key===k);return fn(x?.[0],x?.[1].r);},
     mutateById:async(id,fn)=>{const out=await fn(records.get(id)?.r);if(out.remove)records.delete(id);return out;},
@@ -14,7 +18,7 @@ function fakeStore(){
   };
 }
 test('pilot API: register, cross-device sync, best score, teacher auth, deletion, restricted names',async()=>{
-  const env={PILOT_MODE:'1',TEACHER_EMAIL:'teacher@example.test',TEACHER_PASSWORD:'fictional-teacher-password',TOKEN_SECRET:crypto.randomBytes(32).toString('hex')};
+  const env={PILOT_MODE:'1',ENROLLMENT_MODE:'demo',TEACHER_EMAIL:'teacher@example.test',TEACHER_PASSWORD:'fictional-teacher-password',TOKEN_SECRET:crypto.randomBytes(32).toString('hex')};
   const server=await createApi(fakeStore(),env);
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const base='http://127.0.0.1:'+server.address().port;
@@ -56,5 +60,30 @@ test('pilot API: register, cross-device sync, best score, teacher auth, deletion
     assert.equal((await sync(k1,[])).status,401);
     assert.equal((await login(name,password,k2)).status,401);
     assert.equal((await call('/api/teacher/students',undefined,teacher.body.token)).body.students.length,1);
+  }finally{await new Promise(r=>server.close(r));}
+});
+
+test('teacher-approved enrollment and student password rotation',async()=>{
+  const env={PILOT_MODE:'1',TEACHER_EMAIL:'teacher@example.test',TEACHER_PASSWORD:'fictional-teacher-password',TOKEN_SECRET:crypto.randomBytes(32).toString('hex')};
+  const server=await createApi(fakeStore(),env);
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const base='http://127.0.0.1:'+server.address().port;
+  const call=async(path,body,token)=>{const r=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,body:await r.json()};};
+  const name='Example Learner',deviceKey=crypto.randomBytes(32).toString('base64url');
+  const register=password=>call('/api/students/account/register',{name,password,studentId:'local_test',deviceKey});
+  try{
+    assert.equal((await fetch(base+'/teacher')).status,200);
+    assert.equal((await register('not-yet-approved')).status,403);
+    assert.equal((await call('/api/teacher/enrollments/approve',{name})).status,401);
+    const t=await call('/api/teacher/login',{email:env.TEACHER_EMAIL,password:env.TEACHER_PASSWORD});assert.equal(t.status,200);
+    const a=await call('/api/teacher/enrollments/approve',{name},t.body.token);assert.equal(a.status,200);
+    assert.equal((await call('/api/teacher/enrollments/approve',{name},t.body.token)).status,409);
+    assert.equal((await register('incorrect-password')).status,403);
+    const result=await register(a.body.initialPassword);assert.equal(result.status,200);
+    assert.equal((await call('/api/teacher/enrollments',undefined,t.body.token)).body.pending.length,0);
+    assert.equal((await register(a.body.initialPassword)).status,409);
+    const changed=await call('/api/students/account/change-password',{name,password:a.body.initialPassword,newPassword:'new-unique-student-password'});assert.equal(changed.status,200);
+    assert.equal((await call('/api/students/account/login',{name,password:a.body.initialPassword,deviceKey})).status,401);
+    assert.equal((await call('/api/students/account/login',{name,password:'new-unique-student-password',deviceKey})).status,200);
   }finally{await new Promise(r=>server.close(r));}
 });

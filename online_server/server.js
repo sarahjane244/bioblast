@@ -1,7 +1,8 @@
-// Internet-accessible test deployment. Use fictional students only.
-// Production needs school-approved identity verification and hosting controls.
+// Supervised classroom enrollment. School approval and production hosting review are required.
 'use strict';
 const http=require('node:http');
+const fs=require('node:fs');
+const path=require('node:path');
 const crypto=require('node:crypto');
 const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
@@ -11,6 +12,7 @@ const validKey=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v);
 const validPassword=v=>typeof v==='string'&&v.length>=12&&v.length<=128;
 const normalize=v=>typeof v==='string'?v.normalize('NFKC').trim().replace(/\s+/gu,' '):'';
 const nameKey=v=>normalize(v).toLowerCase();
+const validName=v=>typeof v==='string'&&v.length>=3&&v.length<=100&&v.includes(' ')&&!/[\p{Cc}\p{Cf}]/u.test(v);
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&crypto.timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const reply=(status,body,flags={})=>({status,body,...flags});
 const error=(status,message)=>reply(status,{error:message});
@@ -43,15 +45,16 @@ async function createApi(store,env=process.env){
   const email=String(env.TEACHER_EMAIL||'').trim().toLowerCase();
   const password=env.TEACHER_PASSWORD,secret=env.TOKEN_SECRET;
   if(env.PILOT_MODE!=='1'||!email||!validPassword(password)||typeof secret!=='string'||secret.length<32)throw Error('Configure PILOT_MODE=1, TEACHER_EMAIL, TEACHER_PASSWORD (12-128), TOKEN_SECRET (32+).');
+  const approvedMode=env.ENROLLMENT_MODE!=='demo';
   const allowed=new Set((env.PILOT_NAMES||'Demo Student One,Demo Student Two,Demo Student Three').split(',').map(nameKey).filter(n=>/^demo [a-z ]+$/.test(n)));
-  if(!allowed.size||allowed.size>30)throw Error('PILOT_NAMES must contain 1-30 fictional Demo names.');
   const teacherHash=await makePassword(password),dummy=await makePassword(crypto.randomBytes(32).toString('hex'));
   const origin=env.CORS_ORIGIN||'';
-  const sign=()=>{const b=Buffer.from(JSON.stringify({role:'teacher',exp:Date.now()+7*86400000})).toString('base64url');return b+'.'+crypto.createHmac('sha256',secret).update(b).digest('base64url');};
+  const authVersion=crypto.createHmac('sha256',secret).update(email+'\0'+password).digest('hex');
+  const sign=()=>{const b=Buffer.from(JSON.stringify({role:'teacher',version:authVersion,exp:Date.now()+7*86400000})).toString('base64url');return b+'.'+crypto.createHmac('sha256',secret).update(b).digest('base64url');};
   function teacherToken(token){
     const parts=token.split('.');
     if(parts.length!==2||!equal(parts[1],crypto.createHmac('sha256',secret).update(parts[0]).digest('base64url')))return false;
-    try{const x=JSON.parse(Buffer.from(parts[0],'base64url'));return x.role==='teacher'&&x.exp>Date.now();}catch{return false;}
+    try{const x=JSON.parse(Buffer.from(parts[0],'base64url'));return x.role==='teacher'&&x.version===authVersion&&x.exp>Date.now();}catch{return false;}
   }
   const limit=new Map();
   function limited(key,max,window=60000){
@@ -66,25 +69,57 @@ async function createApi(store,env=process.env){
   async function route(req,body){
     const key=(req.headers.authorization||'').replace(/^Bearer /,'');
     const url=req.url,method=req.method;
-    if(method==='GET'&&url==='/api/health'){await store.health();return reply(200,{ok:true,pilot:true});}
+    if(method==='GET'&&url==='/api/health'){await store.health();return reply(200,{ok:true,pilot:true,enrollment:approvedMode?'teacher-approved':'demo'});}
     if(method==='POST'&&url==='/api/teacher/login'){
       const ok=validPassword(body.password)&&await matchesPassword(teacherHash,body.password);
       return ok&&String(body.email||'').trim().toLowerCase()===email?reply(200,{token:sign()}):error(401,'Invalid credentials');
     }
     if(method==='POST'&&url==='/api/students/account/register'){
       const name=normalize(body.name),id=body.studentId,p=body.password,d=body.deviceKey;
-      if(!validId(id)||!validKey(d)||!validPassword(p))return error(400,'Enter your full name and a password of 12–128 characters');
-      if(!allowed.has(nameKey(name)))return error(403,'Pilot only: use a teacher-approved fictional Demo student name.');
+      if(!validName(name)||!validId(id)||!validKey(d)||!validPassword(p))return error(400,'Enter your full name and a password of 12–128 characters');
       const r={name,accountPassword:await makePassword(p),deviceKeyHashes:[keyHash(d)],lessons:[],changedAt:null,receivedAt:null};
-      return await store.register(id,nameKey(name),r)?reply(200,account(id,r)):error(409,'This full name or profile is already registered. Please sign in.');
+      if(!approvedMode){
+        if(!allowed.has(nameKey(name)))return error(403,'Demo only: use an approved fictional name.');
+        return await store.register(id,nameKey(name),r)?reply(200,account(id,r)):error(409,'This profile is already registered. Sign in.');
+      }
+      const result=await store.registerApproved(id,nameKey(name),r,h=>matchesPassword(h,p));
+      if(result==='exists')return error(409,'This name or profile is already registered. Please sign in.');
+      return result==='ok'?reply(200,account(id,r)):error(403,'Ask your teacher to approve your full name and give you an initial registration password.');
     }
     if(method==='POST'&&url==='/api/students/account/login'){
-      if(!validKey(body.deviceKey)||!validPassword(body.password)||!allowed.has(nameKey(body.name)))return error(401,'Invalid name or password');
+      if(!validKey(body.deviceKey)||!validPassword(body.password)||!validName(normalize(body.name)))return error(401,'Invalid name or password');
       return store.mutateByName(nameKey(body.name),async(id,r)=>{
         const ok=await matchesPassword(r?.accountPassword||dummy,body.password);
         if(!r||!ok)return error(401,'Invalid name or password');
         addDevice(r,body.deviceKey);return reply(200,account(id,r),{save:true});
       });
+    }
+    if(method==='POST'&&url==='/api/students/account/change-password'){
+      if(!validName(normalize(body.name))||!validPassword(body.password)||!validPassword(body.newPassword)||body.password===body.newPassword)return error(400,'Enter full name and two different passwords (12–128 characters).');
+      return store.mutateByName(nameKey(body.name),async(id,r)=>{
+        if(!await matchesPassword(r?.accountPassword||dummy,body.password)||!r)return error(401,'Invalid name or password');
+        r.accountPassword=await makePassword(body.newPassword);
+        r.deviceKeyHashes=[];
+        return reply(200,{ok:true},{save:true});
+      });
+    }
+    if(method==='GET'&&url==='/api/teacher/enrollments'){
+      if(!teacherToken(key))return error(401,'Teacher is not authorized');
+      return reply(200,{pending:await store.pending()});
+    }
+    if(method==='POST'&&url==='/api/teacher/enrollments/approve'){
+      if(!teacherToken(key))return error(401,'Teacher is not authorized');
+      const name=normalize(body.name);
+      if(!validName(name))return error(400,'Enter the student’s full name (first and last name).');
+      const initialPassword=crypto.randomBytes(18).toString('base64url');
+      const created=await store.approve(nameKey(name),name,await makePassword(initialPassword));
+      return created?reply(200,{name,initialPassword}):error(409,'This name is already registered or approved. Revoke the pending approval first if needed.');
+    }
+    if(method==='POST'&&url==='/api/teacher/enrollments/revoke'){
+      if(!teacherToken(key))return error(401,'Teacher is not authorized');
+      const name=normalize(body.name);
+      if(!validName(name))return error(400,'Invalid name');
+      return await store.revoke(nameKey(name))?reply(200,{ok:true}):error(404,'Pending approval not found.');
     }
     if(method==='POST'&&url==='/api/students/register'){
       if(!validId(body.studentId)||!validKey(body.deviceKey))return error(400,'Invalid student registration');
@@ -124,6 +159,12 @@ async function createApi(store,env=process.env){
       res.writeHead(204,{...h,'access-control-allow-methods':'GET,POST,OPTIONS','access-control-allow-headers':'authorization,content-type'});return res.end();
     }
     try{
+      if(req.method==='GET'&&['/','/teacher','/teacher.js','/teacher.css'].includes(req.url)){
+        const f=req.url==='/teacher.js'?'teacher.js':req.url==='/teacher.css'?'teacher.css':'teacher.html';
+        const types={'teacher.js':'text/javascript; charset=utf-8','teacher.css':'text/css; charset=utf-8','teacher.html':'text/html; charset=utf-8'};
+        res.writeHead(200,{...h,'content-type':types[f],'content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",'referrer-policy':'no-referrer'});
+        return res.end(fs.readFileSync(path.join(__dirname,f)));
+      }
       if(req.method==='POST'&&Number(req.headers['content-length'])>100000)return send(error(413,'Request too large'));
       let body={};
       if(req.method==='POST'){

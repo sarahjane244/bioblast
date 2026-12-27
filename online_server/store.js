@@ -14,7 +14,37 @@ function postgresStore(url) {
     finally {c.release();}
   }
   return {
-    async health(){await pool.query('SELECT id FROM bioblast_students LIMIT 0');},
+    async health(){await pool.query('SELECT id FROM bioblast_students LIMIT 0');await pool.query('SELECT name_key FROM bioblast_enrollments LIMIT 0');},
+    async approve(nameKey,name,passwordHash){
+      return transaction(async c=>{
+        await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[nameKey]);
+        if((await c.query('SELECT 1 FROM bioblast_students WHERE name_key=$1',[nameKey])).rowCount)return false;
+        const r=await c.query('INSERT INTO bioblast_enrollments(name_key,name,password_hash) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING name_key',[nameKey,name,JSON.stringify(passwordHash)]);
+        return r.rowCount===1;
+      });
+    },
+    async pending(){
+      return (await pool.query('SELECT name,created_at AS "createdAt" FROM bioblast_enrollments ORDER BY name_key')).rows;
+    },
+    async revoke(nameKey){
+      return transaction(async c=>{
+        await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[nameKey]);
+        return (await c.query('DELETE FROM bioblast_enrollments WHERE name_key=$1',[nameKey])).rowCount===1;
+      });
+    },
+    async registerApproved(id,nameKey,record,verify){
+      return transaction(async c=>{
+        await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[nameKey]);
+        if((await c.query('SELECT 1 FROM bioblast_students WHERE name_key=$1 OR id=$2',[nameKey,id])).rowCount)return 'exists';
+        const p=(await c.query('SELECT name,password_hash FROM bioblast_enrollments WHERE name_key=$1 FOR UPDATE',[nameKey])).rows[0];
+        if(!p||!await verify(p.password_hash))return 'denied';
+        record.name=p.name;
+        const r=await c.query('INSERT INTO bioblast_students (id,name_key,record) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING id',[id,nameKey,JSON.stringify(record)]);
+        if(!r.rowCount)return 'exists';
+        await c.query('DELETE FROM bioblast_enrollments WHERE name_key=$1',[nameKey]);
+        return 'ok';
+      });
+    },
     async register(id,nameKey,record){
       const r=await pool.query('INSERT INTO bioblast_students (id,name_key,record) VALUES ($1,$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING id',[id,nameKey,JSON.stringify(record)]);
       return r.rowCount===1;

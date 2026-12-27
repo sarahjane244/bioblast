@@ -1,34 +1,17 @@
-# BioBlast online pilot API
+# BioBlast supervised classroom enrollment
 
-Separate directory for the existing Android student and teacher dashboard app. Does not replace the local prototype or change game visuals, content, or Flutter source.
+Existing Android APK can use the same HTTPS API URL. The separate /teacher browser page authorizes students, lists pending approvals, and previews registered student completion. The existing Android teacher dashboard retains its full features. This does not modify Flutter lessons, games, or app design.
 
-This is a **fictional-data pilot**, not a production service for real student information. The default permitted registration names are Demo Student One, Demo Student Two, and Demo Student Three. The API requires PILOT_MODE=1 and rejects all other names unless explicitly added to PILOT_NAMES (fictional Demo names only). Real enrollment requires a verified roster/identity process, school approval, retention policy, backups, and a security review.
+## Deployment
 
-## Render setup
+Render Node web service: root online_server; npm ci; npm start; health /api/health. Apply schema.sql and enrollment.sql to the isolated Neon database before starting. DATABASE_URL must use verified TLS. Keep TEACHER_EMAIL, TEACHER_PASSWORD (12–128 characters), TOKEN_SECRET (32+ random characters), PILOT_MODE=1 and optional CORS_ORIGIN in Render's environment only. ENROLLMENT_MODE defaults to approved; do not set demo for actual students. Free hosting is intended for supervised testing and can sleep or time out. School approval, privacy controls, verified roster, backups and a production reliability/security review are required before a real classroom rollout.
 
-- Source: this repository, branch online-backend.
-- Root directory: online_server
-- Language: Node
-- Build command: npm ci
-- Start command: npm start
-- Health check: /api/health
-- Free instance for testing. Region Singapore if available.
-- Environment (never commit any credentials):
-  - DATABASE_URL: Neon pooled connection to bioblast database, with verified TLS (sslmode=verify-full).
-  - PILOT_MODE: 1
-  - TEACHER_EMAIL: chosen teacher email
-  - TEACHER_PASSWORD: unique password, 12–128 characters
-  - TOKEN_SECRET: stable random value of at least 32 characters
-  - CORS_ORIGIN: optional exact browser origin or local for localhost development. Android needs no CORS configuration.
-  - PILOT_NAMES: optional comma-separated approved fictional Demo names (default list above).
+## Enrollment
 
-Apply schema.sql to the new isolated database using a direct admin connection before starting. The application refuses startup if the database or table is missing; no temporary JSON file fallback.
+1. Teacher signs in at /teacher using their existing server teacher credentials.
+2. Teacher confirms the student's identity and adds their exact first and last name. The server generates a unique initial password shown once. Give it privately to the intended student.
+3. Student opens the existing Android registration form and uses the approved full name and initial password. No class code or extra field. The approval is consumed on successful registration.
+4. Student can change their password at /teacher under "Student: change your password", then sign in on each device. Device credentials are revoked by a change; offline progress remains on the device and can sync after signing in.
+5. For a forgotten unused initial password, revoke the pending approval and create it again. Same-name students need distinct agreed full-name identifiers; the design uses normalized names as unique IDs.
 
-## Android APK
-
-After the HTTPS service returns {"ok":true,"pilot":true} at /api/health, build from your latest local Flutter project (already containing full-name/password and delete-student updates):
-flutter build apk --release --dart-define=BIOBLAST_API_URL=https://YOUR-SERVICE.onrender.com
-
-Do not embed or expose DATABASE_URL, teacher password, or TOKEN_SECRET in Dart flags. The APK needs only the HTTPS API URL.
-
-Test with two fictional accounts and two devices, including a second-device sign-in, offline progress retry, and teacher dashboard refresh. Free hosting can take around a minute to wake; wait and retry first registration if necessary. Do not distribute a production APK before validation and approved enrollment.
+Teacher credentials changing invalidates older teacher tokens. After deployment, sign in again if necessary. Never publish passwords, tokens or database connection strings. Do not use real names before school authorization.
