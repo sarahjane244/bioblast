@@ -32,13 +32,19 @@ function postgresStore(url) {
         return (await c.query('DELETE FROM bioblast_enrollments WHERE name_key=$1',[nameKey])).rowCount===1;
       });
     },
-    async registerApproved(id,nameKey,record,verify){
+    async registerApproved(id,nameKey,record,verify,allowSelf=false){
       return transaction(async c=>{
         await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[nameKey]);
         if((await c.query('SELECT 1 FROM bioblast_students WHERE name_key=$1 OR id=$2',[nameKey,id])).rowCount)return 'exists';
         const p=(await c.query('SELECT name,password_hash FROM bioblast_enrollments WHERE name_key=$1 FOR UPDATE',[nameKey])).rows[0];
-        if(!p||!await verify(p.password_hash))return 'denied';
-        record.name=p.name;
+        if(p){
+          if(!await verify(p.password_hash))return 'denied';
+          record.name=p.name;
+          record.enrollmentSource='teacher-approved';
+        }else{
+          if(!allowSelf)return 'denied';
+          record.enrollmentSource='self';
+        }
         const r=await c.query('INSERT INTO bioblast_students (id,name_key,record) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING id',[id,nameKey,JSON.stringify(record)]);
         if(!r.rowCount)return 'exists';
         await c.query('DELETE FROM bioblast_enrollments WHERE name_key=$1',[nameKey]);
@@ -71,7 +77,7 @@ function postgresStore(url) {
       });
     },
     async list(){
-      const {rows}=await pool.query("SELECT id, record->>'name' AS name, record->'lessons' AS lessons, record->>'changedAt' AS \"changedAt\", record->>'receivedAt' AS \"receivedAt\" FROM bioblast_students ORDER BY name_key");
+      const {rows}=await pool.query("SELECT id, record->>'name' AS name, record->'lessons' AS lessons, record->>'changedAt' AS \"changedAt\", record->>'receivedAt' AS \"receivedAt\", record->>'enrollmentSource' AS \"enrollmentSource\" FROM bioblast_students ORDER BY name_key");
       return rows;
     },
     close:()=>pool.end()

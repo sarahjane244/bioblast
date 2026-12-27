@@ -1,4 +1,4 @@
-// Supervised classroom enrollment. School approval and production hosting review are required.
+// Supervised pilot: self-registration with teacher-only roster access.
 'use strict';
 const http=require('node:http');
 const fs=require('node:fs');
@@ -45,7 +45,8 @@ async function createApi(store,env=process.env){
   const email=String(env.TEACHER_EMAIL||'').trim().toLowerCase();
   const password=env.TEACHER_PASSWORD,secret=env.TOKEN_SECRET;
   if(env.PILOT_MODE!=='1'||!email||!validPassword(password)||typeof secret!=='string'||secret.length<32)throw Error('Configure PILOT_MODE=1, TEACHER_EMAIL, TEACHER_PASSWORD (12-128), TOKEN_SECRET (32+).');
-  const approvedMode=env.ENROLLMENT_MODE!=='demo';
+  const enrollmentMode=env.ENROLLMENT_MODE||'self';
+  if(!['self','approved','demo'].includes(enrollmentMode))throw Error('Invalid ENROLLMENT_MODE');
   const allowed=new Set((env.PILOT_NAMES||'Demo Student One,Demo Student Two,Demo Student Three').split(',').map(nameKey).filter(n=>/^demo [a-z ]+$/.test(n)));
   const teacherHash=await makePassword(password),dummy=await makePassword(crypto.randomBytes(32).toString('hex'));
   const origin=env.CORS_ORIGIN||'';
@@ -69,7 +70,7 @@ async function createApi(store,env=process.env){
   async function route(req,body,pathname){
     const key=(req.headers.authorization||'').replace(/^Bearer /,'');
     const url=pathname,method=req.method;
-    if(method==='GET'&&url==='/api/health'){await store.health();return reply(200,{ok:true,pilot:true,enrollment:approvedMode?'teacher-approved':'demo'});}
+    if(method==='GET'&&url==='/api/health'){await store.health();return reply(200,{ok:true,pilot:true,enrollment:enrollmentMode==='approved'?'teacher-approved':enrollmentMode==='self'?'self-registration':'demo'});}
     if(method==='POST'&&url==='/api/teacher/login'){
       const ok=validPassword(body.password)&&await matchesPassword(teacherHash,body.password);
       return ok&&String(body.email||'').trim().toLowerCase()===email?reply(200,{token:sign()}):error(401,'Invalid credentials');
@@ -78,13 +79,13 @@ async function createApi(store,env=process.env){
       const name=normalize(body.name),id=body.studentId,p=body.password,d=body.deviceKey;
       if(!validName(name)||!validId(id)||!validKey(d)||!validPassword(p))return error(400,'Enter your full name and a password of 12–128 characters');
       const r={name,accountPassword:await makePassword(p),deviceKeyHashes:[keyHash(d)],lessons:[],changedAt:null,receivedAt:null};
-      if(!approvedMode){
+      if(enrollmentMode==='demo'){
         if(!allowed.has(nameKey(name)))return error(403,'Demo only: use an approved fictional name.');
         return await store.register(id,nameKey(name),r)?reply(200,account(id,r)):error(409,'This profile is already registered. Sign in.');
       }
-      const result=await store.registerApproved(id,nameKey(name),r,h=>matchesPassword(h,p));
+      const result=await store.registerApproved(id,nameKey(name),r,h=>matchesPassword(h,p),enrollmentMode==='self');
       if(result==='exists')return error(409,'This name or profile is already registered. Please sign in.');
-      return result==='ok'?reply(200,account(id,r)):error(403,'Ask your teacher to approve your full name and give you an initial registration password.');
+      return result==='ok'?reply(200,account(id,r)):error(403,enrollmentMode==='self'?'This name has a reserved registration password. Contact your teacher.':'Ask your teacher to approve your full name and give you an initial registration password.');
     }
     if(method==='POST'&&url==='/api/students/account/login'){
       if(!validKey(body.deviceKey)||!validPassword(body.password)||!validName(normalize(body.name)))return error(401,'Invalid name or password');

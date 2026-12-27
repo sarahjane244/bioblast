@@ -21,7 +21,7 @@ async function refresh(){
     row.append(name,btn);$('pending').append(row);
   }
   if(!b.students.length)$('students').textContent='No registered students yet.';
-  for(const x of b.students){const row=document.createElement('div');row.className='row';const n=document.createElement('span');n.textContent=x.name;const sub=document.createElement('small');const lessons=Array.isArray(x.lessons)?x.lessons:[];sub.textContent=lessons.filter(l=>l.steps?.finish===true).length+' of 8 sessions completed';n.append(sub);row.append(n);$('students').append(row);}
+  for(const x of b.students){const row=document.createElement('div');row.className='row';const n=document.createElement('span');n.textContent=x.name;const sub=document.createElement('small');const lessons=Array.isArray(x.lessons)?x.lessons:[];sub.textContent=lessons.filter(l=>l.steps?.finish===true).length+' of 8 sessions completed'+(x.enrollmentSource==='self'?' • Self-registered (identity unverified)':x.enrollmentSource==='teacher-approved'?' • Teacher-approved':'');n.append(sub);row.append(n);$('students').append(row);}
   msg('status','Updated.');
   }catch(e){msg('status',e.message);}
 }
@@ -31,3 +31,5 @@ $('copyPassword').onclick=async()=>{try{await navigator.clipboard.writeText($('i
 $('clearPassword').onclick=()=>{$('credential').hidden=true;msg('initialPassword','');msg('credentialName','');};
 $('refresh').onclick=refresh;$('logout').onclick=signOut;
 $('changeForm').onsubmit=async e=>{e.preventDefault();const form=e.target;pendingButton(form,true);msg('changeMessage','Changing…');try{await api('/api/students/account/change-password',values(form),false);form.reset();msg('changeMessage','Password changed. Sign in again in the BioBlast app.');}catch(e){msg('changeMessage',e.message);}finally{pendingButton(form,false);}};
+
+api('/api/health',undefined,false).then(x=>{if(x.enrollment==='teacher-approved')msg('modeInfo','Teacher approval is required. Confirm student identity and give each approved student an initial password privately.');else if(x.enrollment==='demo')msg('modeInfo','Demo mode: only approved fictional student names may register.');else msg('modeInfo','Students register directly in the app using their own full name and password. No advance approval is required. Self-registered identities are unverified; check them against your class roster.');}).catch(()=>{});
