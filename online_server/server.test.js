@@ -73,6 +73,8 @@ test('teacher-approved enrollment and student password rotation',async()=>{
   const register=password=>call('/api/students/account/register',{name,password,studentId:'local_test',deviceKey});
   try{
     assert.equal((await fetch(base+'/teacher')).status,200);
+    assert.equal((await fetch(base+'/teacher?utm_source=chatgpt.com')).status,200);
+    assert.equal((await call('/api/health?utm_source=chatgpt.com')).status,200);
     assert.equal((await register('not-yet-approved')).status,403);
     assert.equal((await call('/api/teacher/enrollments/approve',{name})).status,401);
     const t=await call('/api/teacher/login',{email:env.TEACHER_EMAIL,password:env.TEACHER_PASSWORD});assert.equal(t.status,200);

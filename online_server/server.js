@@ -66,9 +66,9 @@ async function createApi(store,env=process.env){
     return ++v.count>max;
   }
   const cors=o=>o&&(o===origin||(origin==='local'&&/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)));
-  async function route(req,body){
+  async function route(req,body,pathname){
     const key=(req.headers.authorization||'').replace(/^Bearer /,'');
-    const url=req.url,method=req.method;
+    const url=pathname,method=req.method;
     if(method==='GET'&&url==='/api/health'){await store.health();return reply(200,{ok:true,pilot:true,enrollment:approvedMode?'teacher-approved':'demo'});}
     if(method==='POST'&&url==='/api/teacher/login'){
       const ok=validPassword(body.password)&&await matchesPassword(teacherHash,body.password);
@@ -150,6 +150,7 @@ async function createApi(store,env=process.env){
     return error(404,'Not found');
   }
   return http.createServer(async(req,res)=>{
+    const pathname=(req.url||'/').split('?')[0];
     const o=req.headers.origin||'';
     const h={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'};
     if(cors(o)){h['access-control-allow-origin']=o;h.vary='Origin';}
@@ -159,8 +160,8 @@ async function createApi(store,env=process.env){
       res.writeHead(204,{...h,'access-control-allow-methods':'GET,POST,OPTIONS','access-control-allow-headers':'authorization,content-type'});return res.end();
     }
     try{
-      if(req.method==='GET'&&['/','/teacher','/teacher.js','/teacher.css'].includes(req.url)){
-        const f=req.url==='/teacher.js'?'teacher.js':req.url==='/teacher.css'?'teacher.css':'teacher.html';
+      if(req.method==='GET'&&['/','/teacher','/teacher/','/teacher.js','/teacher.css'].includes(pathname)){
+        const f=pathname==='/teacher.js'?'teacher.js':pathname==='/teacher.css'?'teacher.css':'teacher.html';
         const types={'teacher.js':'text/javascript; charset=utf-8','teacher.css':'text/css; charset=utf-8','teacher.html':'text/html; charset=utf-8'};
         res.writeHead(200,{...h,'content-type':types[f],'content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",'referrer-policy':'no-referrer'});
         return res.end(fs.readFileSync(path.join(__dirname,f)));
@@ -173,13 +174,13 @@ async function createApi(store,env=process.env){
         try{body=JSON.parse(Buffer.concat(chunks).toString()||'{}');}catch{return send(error(400,'Invalid JSON'));}
         if(!body||typeof body!=='object'||Array.isArray(body))return send(error(400,'Invalid request body'));
       }
-      if(req.url!=='/api/health'){
-        const authRoute=/^\/api\/(teacher\/login|students\/account\/)/.test(req.url);
+      if(pathname!=='/api/health'){
+        const authRoute=/^\/api\/(teacher\/login|students\/account\/)/.test(pathname);
         const ip=req.socket.remoteAddress||'unknown';
         if(authRoute&&(limited('auth-global',60)||limited('auth:'+nameKey(body.name||body.email).slice(0,100),12)))return send(error(429,'Too many attempts; wait a minute'));
         if(limited('traffic:'+ip,600))return send(error(429,'Too many requests; try later'));
       }
-      send(await route(req,body));
+      send(await route(req,body,pathname));
     }catch{console.error('API request failed');if(!res.headersSent)send(error(503,'Server or database unavailable. Please try again.'));else res.end();}
   });
 }
